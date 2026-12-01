@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveFolder: (folder: any) => ipcRenderer.invoke('store:save-folder', folder),
     deleteFolder: (id: string) => ipcRenderer.invoke('store:delete-folder', id),
     importSshConfig: () => ipcRenderer.invoke('store:import-ssh-config'),
+    exportConnections: () => ipcRenderer.invoke('store:export-connections'),
+    importConnections: () => ipcRenderer.invoke('store:import-connections'),
     getSettings: () => ipcRenderer.invoke('store:get-settings'),
     setSettings: (settings: any) => ipcRenderer.invoke('store:set-settings', settings),
   },

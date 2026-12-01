@@ -1,5 +1,5 @@
 import Store from 'electron-store'
-import { ipcMain, safeStorage } from 'electron'
+import { BrowserWindow, dialog, ipcMain, safeStorage } from 'electron'
 import { randomUUID } from 'crypto'
 import fs from 'fs'
 import os from 'os'
@@ -7,6 +7,32 @@ import path from 'path'
 import { parseSshConfig } from './sshConfig'
 
 const ENC_PREFIX = 'enc:'
+const EXPORT_FORMAT = 's-term-hosts'
+const EXPORT_VERSION = 1
+
+// Non-secret connection fields copied on export/import; secrets are machine-bound and never exported
+const PORTABLE_FIELDS = [
+  'name',
+  'type',
+  'host',
+  'port',
+  'username',
+  'authType',
+  'privateKeyPath',
+  'x11Forwarding',
+  'x11Display',
+  'agentForward',
+  'shell',
+] as const
+
+function pickPortable(conn: any): Record<string, any> {
+  const out: Record<string, any> = {}
+  for (const key of PORTABLE_FIELDS) {
+    const value = conn[key]
+    if (value !== undefined && value !== null && typeof value !== 'object') out[key] = value
+  }
+  return out
+}
 
 // Secret field -> flag the renderer gets instead of the value
 const SECRET_FLAGS = {
@@ -98,6 +124,14 @@ export class StoreService {
 
     ipcMain.handle('store:import-ssh-config', () => {
       return this.importSshConfig()
+    })
+
+    ipcMain.handle('store:export-connections', event => {
+      return this.exportConnections(BrowserWindow.fromWebContents(event.sender))
+    })
+
+    ipcMain.handle('store:import-connections', event => {
+      return this.importConnections(BrowserWindow.fromWebContents(event.sender))
     })
 
     ipcMain.handle('store:get-settings', () => {
@@ -282,6 +316,137 @@ export class StoreService {
         await this.saveConnection({ ...conn, parentId: folder.id })
       }
     }
+
+    return { imported: fresh.length, skipped }
+  }
+
+  private async exportConnections(win: BrowserWindow | null) {
+    const options: Electron.SaveDialogOptions = {
+      defaultPath: `s-term-hosts-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    }
+    const res = win
+      ? await dialog.showSaveDialog(win, options)
+      : await dialog.showSaveDialog(options)
+    if (res.canceled || !res.filePath) return null
+
+    const folders = Object.values(this.store.get('folders') as Record<string, any>).map(f => ({
+      id: f.id,
+      name: f.name,
+      parentId: f.parentId ?? null,
+      order: f.order ?? 0,
+    }))
+    const connections = Object.values(this.getRawConnections()).map(c => ({
+      id: c.id,
+      ...pickPortable(c),
+      parentId: c.parentId ?? null,
+      order: c.order ?? 0,
+      jumpConnectionId: c.jumpConnectionId,
+    }))
+
+    const data = {
+      format: EXPORT_FORMAT,
+      version: EXPORT_VERSION,
+      exportedAt: new Date().toISOString(),
+      folders,
+      connections,
+    }
+    fs.writeFileSync(res.filePath, JSON.stringify(data, null, 2), 'utf8')
+    return { exported: connections.length }
+  }
+
+  private async importConnections(win: BrowserWindow | null) {
+    const options: Electron.OpenDialogOptions = {
+      properties: ['openFile'],
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    }
+    const res = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
+    if (res.canceled || !res.filePaths.length) return null
+
+    let data: any
+    try {
+      data = JSON.parse(fs.readFileSync(res.filePaths[0], 'utf8'))
+    } catch {
+      throw new Error('Invalid file: not valid JSON')
+    }
+    if (data?.format !== EXPORT_FORMAT || !Array.isArray(data.connections)) {
+      throw new Error('Not an s-term hosts export file')
+    }
+    if (data.version > EXPORT_VERSION) {
+      throw new Error('Export file was created by a newer s-term version')
+    }
+
+    // Folders: resolve parent-first, reuse an existing folder with the same name under the same parent
+    const folders = this.store.get('folders') as Record<string, any>
+    const fileFolders = new Map<string, any>(
+      (Array.isArray(data.folders) ? data.folders : [])
+        .filter((f: any) => typeof f?.id === 'string' && typeof f.name === 'string')
+        .map((f: any) => [f.id, f])
+    )
+    const folderIdMap = new Map<string, string>()
+    const resolveFolder = (oldId: string, seen = new Set<string>()): string | null => {
+      if (folderIdMap.has(oldId)) return folderIdMap.get(oldId)!
+      const f = fileFolders.get(oldId)
+      if (!f || seen.has(oldId)) return null // unknown id or parent cycle -> top level
+      seen.add(oldId)
+      const parentId = f.parentId ? resolveFolder(f.parentId, seen) : null
+      const existing = Object.values(folders).find(
+        (x: any) => x.name === f.name && (x.parentId ?? null) === parentId
+      )
+      const id = existing?.id ?? randomUUID()
+      if (!existing) folders[id] = { id, name: f.name, parentId, order: Number(f.order) || 0 }
+      folderIdMap.set(oldId, id)
+      return id
+    }
+    for (const id of fileFolders.keys()) resolveFolder(id)
+    this.store.set('folders', folders)
+
+    // Connections: fresh ids, skip ones already saved (same host/port/user, or same local shell)
+    const connections = this.getRawConnections()
+    const keyOf = (c: any) =>
+      c.type === 'local'
+        ? `local:${c.name}:${c.shell ?? ''}`
+        : `${c.host}:${c.port || 22}:${c.username}`
+    const idByKey = new Map(Object.values(connections).map((c: any) => [keyOf(c), c.id]))
+    const connIdMap = new Map<string, string>()
+    const fresh: { conn: any; jump?: string }[] = []
+    let skipped = 0
+
+    for (const c of data.connections) {
+      const valid =
+        typeof c?.name === 'string' &&
+        (c.type === 'local' || (c.type === 'ssh' && typeof c.host === 'string' && c.host))
+      if (!valid) {
+        skipped++
+        continue
+      }
+      const conn: any = {
+        id: randomUUID(),
+        ...pickPortable(c),
+        parentId: (c.parentId && folderIdMap.get(c.parentId)) || null,
+        order: Number(c.order) || 0,
+      }
+      if (conn.port !== undefined) conn.port = Number(conn.port) || 22
+      const dupId = idByKey.get(keyOf(conn))
+      if (dupId) {
+        // Still map it so imported connections can use the existing one as a jump host
+        if (typeof c.id === 'string') connIdMap.set(c.id, dupId)
+        skipped++
+        continue
+      }
+      idByKey.set(keyOf(conn), conn.id)
+      if (typeof c.id === 'string') connIdMap.set(c.id, conn.id)
+      fresh.push({ conn, jump: c.jumpConnectionId })
+    }
+
+    for (const { conn, jump } of fresh) {
+      const jumpId = jump && connIdMap.get(jump)
+      if (jumpId && jumpId !== conn.id) conn.jumpConnectionId = jumpId
+      connections[conn.id] = conn
+    }
+    if (fresh.length) this.store.set('connections', connections)
 
     return { imported: fresh.length, skipped }
   }

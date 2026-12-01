@@ -28,6 +28,9 @@ export interface IElectronAPI {
     saveFolder: (folder: any) => Promise<void>
     deleteFolder: (id: string) => Promise<void>
     importSshConfig: () => Promise<{ imported: number; skipped: number }>
+    // null when the file dialog is canceled
+    exportConnections: () => Promise<{ exported: number } | null>
+    importConnections: () => Promise<{ imported: number; skipped: number } | null>
     getSettings: () => Promise<AppSettings>
     setSettings: (settings: Partial<AppSettings>) => Promise<void>
   }

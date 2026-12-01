@@ -4,14 +4,35 @@
     <div class="st-block-header">
       <span class="st-label">{{ t('sidebar.savedConnections') }}</span>
       <span class="st-spacer"></span>
-      <button
-        class="st-icon-btn"
-        :aria-label="t('sidebar.tooltips.importSshConfig')"
-        :title="t('sidebar.tooltips.importSshConfig')"
-        @click="importSshConfig"
-      >
-        <v-icon icon="mdi-import" size="16" />
-      </button>
+      <v-menu>
+        <template #activator="{ props: menuProps }">
+          <button
+            class="st-icon-btn"
+            :aria-label="t('sidebar.tooltips.importExport')"
+            :title="t('sidebar.tooltips.importExport')"
+            v-bind="menuProps"
+          >
+            <v-icon icon="mdi-swap-vertical" size="16" />
+          </button>
+        </template>
+        <v-list density="compact">
+          <v-list-item
+            prepend-icon="mdi-import"
+            :title="t('sidebar.tooltips.importConnections')"
+            @click="importConnections"
+          ></v-list-item>
+          <v-list-item
+            prepend-icon="mdi-export"
+            :title="t('sidebar.tooltips.exportConnections')"
+            @click="exportConnections"
+          ></v-list-item>
+          <v-list-item
+            prepend-icon="mdi-file-cog-outline"
+            :title="t('sidebar.tooltips.importSshConfig')"
+            @click="importSshConfig"
+          ></v-list-item>
+        </v-list>
+      </v-menu>
       <button
         class="st-icon-btn"
         :aria-label="t('sidebar.tooltips.newFolder')"
@@ -272,6 +293,26 @@ async function importSshConfig() {
     const { imported, skipped } = await window.electronAPI.store.importSshConfig()
     await connectionStore.loadConnections()
     snackbar.success(t('sidebar.sshConfigImported', { imported, skipped }))
+  } catch (error: any) {
+    snackbar.error(error?.message || String(error))
+  }
+}
+
+async function importConnections() {
+  try {
+    const result = await window.electronAPI.store.importConnections()
+    if (!result) return
+    await connectionStore.loadConnections()
+    snackbar.success(t('sidebar.sshConfigImported', result))
+  } catch (error: any) {
+    snackbar.error(error?.message || String(error))
+  }
+}
+
+async function exportConnections() {
+  try {
+    const result = await window.electronAPI.store.exportConnections()
+    if (result) snackbar.success(t('sidebar.connectionsExported', result))
   } catch (error: any) {
     snackbar.error(error?.message || String(error))
   }
