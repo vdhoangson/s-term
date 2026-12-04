@@ -2,8 +2,12 @@
   <!-- Folder -->
   <div v-if="item.type === 'folder'">
     <v-list-item
-      class="tree-row st-focusable st-focusable--inset"
+      class="tree-row folder-row st-focusable st-focusable--inset"
+      :class="{ 'folder-row--drop': dropFolderId === item.id }"
       @click="folderOpen = !folderOpen"
+      @dragover="onFolderDragOver"
+      @dragleave="onFolderDragLeave"
+      @drop.prevent
     >
       <template #prepend>
         <v-icon :icon="folderOpen ? 'mdi-folder-open' : 'mdi-folder'" class="st-block-icon" />
@@ -58,13 +62,14 @@
           group="sessions"
           :disabled="filtering"
           :animation="200"
+          :move="allowSortMove"
           class="pa-0"
           @change="onDragChange"
-          @start="$emit('drag-start')"
+          @start="$emit('drag-start', $event)"
           @end="$emit('drag-end')"
         >
           <template #item="{ element }">
-            <div>
+            <div :data-node-id="element.id">
               <SessionTreeItem
                 :item="element"
                 :filtering="filtering"
@@ -75,7 +80,7 @@
                 @create-folder="$emit('create-folder', $event)"
                 @rename="$emit('rename', $event)"
                 @move-item="(e, p) => $emit('move-item', e, p)"
-                @drag-start="$emit('drag-start')"
+                @drag-start="$emit('drag-start', $event)"
                 @drag-end="$emit('drag-end')"
               />
             </div>
@@ -136,6 +141,7 @@ import { ref, watch } from 'vue'
 import type { TreeNode, Connection, Folder } from '../../stores/connections'
 import draggable from 'vuedraggable'
 import { useConnectionStore } from '../../stores/connections'
+import { allowSortMove, canDropInto, dropFolderId } from './treeDrop'
 
 const props = defineProps<{
   item: TreeNode
@@ -151,11 +157,34 @@ const emit = defineEmits<{
   (e: 'create-folder', parentId: string): void
   (e: 'rename', item: TreeNode): void
   (e: 'move-item', event: any, parentId: string): void
-  (e: 'drag-start'): void
+  (e: 'drag-start', event: any): void
   (e: 'drag-end'): void
 }>()
 
 const connectionStore = useConnectionStore()
+
+// Dropping onto a folder row moves the dragged node into it; hovering a closed folder opens it
+let openTimer: ReturnType<typeof setTimeout> | undefined
+
+function onFolderDragOver(e: DragEvent) {
+  if (!canDropInto(props.item.id)) return
+  e.preventDefault()
+  dropFolderId.value = props.item.id
+  if (!folderOpen.value && !openTimer) {
+    openTimer = setTimeout(() => {
+      openTimer = undefined
+      if (dropFolderId.value === props.item.id) folderOpen.value = true
+    }, 600)
+  }
+}
+
+function onFolderDragLeave(e: DragEvent) {
+  const row = e.currentTarget as HTMLElement
+  if (row.contains(e.relatedTarget as Node | null)) return
+  if (dropFolderId.value === props.item.id) dropFolderId.value = null
+  clearTimeout(openTimer)
+  openTimer = undefined
+}
 
 function isSshConnection(data: Connection | Folder | undefined): boolean {
   return !!data && 'type' in data && data.type === 'ssh'
@@ -203,6 +232,12 @@ function updateListOrder(nodes: TreeNode[], parentId: string | null) {
   --v-list-prepend-gap: 12px; /* icon to name; Vuetify's default is 32px */
   min-height: var(--st-ctl-lg);
   border-radius: var(--st-r-sm) !important;
+}
+
+.folder-row--drop.v-list-item {
+  background: var(--st-gold-tint);
+  outline: 1px dashed var(--st-gold);
+  outline-offset: -1px;
 }
 
 .connection-item.v-list-item--active :deep(.v-list-item__overlay) {

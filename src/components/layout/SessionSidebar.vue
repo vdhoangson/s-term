@@ -73,12 +73,13 @@
         group="sessions"
         :disabled="isFiltering"
         :animation="200"
+        :move="allowSortMove"
         @change="onDragChange"
         @start="onDragStart"
         @end="onDragEnd"
       >
         <template #item="{ element }">
-          <div>
+          <div :data-node-id="element.id">
             <SessionTreeItem
               :item="element"
               :filtering="isFiltering"
@@ -156,6 +157,7 @@ import type { Connection, TreeNode, Folder } from '@/types/session'
 import NewSessionModal from '../session/NewSessionModal.vue'
 import SessionTreeItem from '../session/SessionTreeItem.vue'
 import draggable from 'vuedraggable'
+import { allowSortMove, finishTreeDrag, startTreeDrag } from '../session/treeDrop'
 
 const props = defineProps<{
   modelValue: boolean
@@ -243,12 +245,14 @@ function onDragChange(event: any) {
   }
 }
 
-function onDragStart() {
+function onDragStart(evt: any) {
   isDragging.value = true
+  startTreeDrag(evt)
 }
 
 function onDragEnd() {
   isDragging.value = false
+  finishTreeDrag()
 }
 
 // Helper to update order and parent for a list of nodes
