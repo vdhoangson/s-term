@@ -9,9 +9,19 @@
       />
 
       <div class="st-workspace">
-        <SessionSidebar v-model="connectionSidebarOpen" />
+        <SessionSidebar
+          v-model="connectionSidebarOpen"
+          :style="{ flexBasis: `${sizes.hosts}px`, width: `${sizes.hosts}px` }"
+        />
+        <ResizeHandle
+          v-show="connectionSidebarOpen"
+          dir="x"
+          @start="dragStart('hosts')"
+          @move="moveHosts"
+          @end="saveSizes"
+        />
 
-        <main class="st-blocks">
+        <main ref="blocksEl" class="st-blocks">
           <!-- Terminal block: every tab's pane layout stays mounted, only the active tab is shown -->
           <section
             v-if="store.sessions.length > 0"
@@ -58,14 +68,35 @@
           </div>
 
           <!-- Right column: SFTP + monitoring for SSH sessions -->
-          <div v-if="showSidePanels" class="st-side-col">
+          <ResizeHandle
+            v-if="showSidePanels"
+            dir="x"
+            @start="dragStart('side')"
+            @move="moveSide"
+            @end="saveSizes"
+          />
+          <div
+            v-if="showSidePanels"
+            ref="sideColEl"
+            class="st-side-col"
+            :style="{ flexBasis: `${sizes.side}px` }"
+          >
             <SessionSidePanel
               v-if="sftpSidebarOpen"
               v-model="sftpSidebarOpen"
               :session-id="store.activeSessionId!"
+              :style="bothSidePanels ? { flexGrow: sizes.sftp } : undefined"
+            />
+            <ResizeHandle
+              v-if="bothSidePanels"
+              dir="y"
+              @start="dragStart('sftp')"
+              @move="moveSftp"
+              @end="saveSizes"
             />
             <MonitoringPanel
               v-if="monitoringEnabled"
+              :style="bothSidePanels ? { flexGrow: 1 - sizes.sftp } : undefined"
               :session-id="store.activeSessionId!"
               :session-name="activeSession!.title"
               @close="store.setMonitoringEnabled(store.activeSessionId!, false)"
@@ -102,7 +133,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppToolbar from './components/layout/AppToolbar.vue'
 import SessionSidebar from './components/layout/SessionSidebar.vue'
@@ -118,6 +149,7 @@ import SettingsModal from './components/session/SettingsModal.vue'
 import { onMounted, onUnmounted } from 'vue'
 import { useSettingsStore } from './stores/settings'
 import AppSnackbar from './components/common/AppSnackbar.vue'
+import ResizeHandle from './components/common/ResizeHandle.vue'
 
 const { t } = useI18n()
 const store = useTerminalStore()
@@ -144,6 +176,31 @@ const monitoringEnabled = computed(() => {
 const showSidePanels = computed(
   () => isSsh.value && (sftpSidebarOpen.value || monitoringEnabled.value)
 )
+
+const bothSidePanels = computed(() => sftpSidebarOpen.value && monitoringEnabled.value)
+
+// Panel sizes: hosts/side widths in px, sftp = share of the side column height when monitoring is open too
+const SIZES_KEY = 'panelSizes'
+const sizes = reactive({ hosts: 248, side: 420, sftp: 0.5 })
+try {
+  Object.assign(sizes, JSON.parse(localStorage.getItem(SIZES_KEY) || '{}'))
+} catch {
+  // ignore corrupt value, keep defaults
+}
+const saveSizes = () => localStorage.setItem(SIZES_KEY, JSON.stringify(sizes))
+const clamp = (v: number, min: number, max: number) =>
+  Math.min(Math.max(v, min), Math.max(min, max))
+
+const blocksEl = ref<HTMLElement>()
+const sideColEl = ref<HTMLElement>()
+// Size at drag start; handles report offsets from that point
+let base = 0
+const dragStart = (key: keyof typeof sizes) => (base = sizes[key])
+const moveHosts = (d: number) => (sizes.hosts = clamp(base + d, 180, 480))
+const moveSide = (d: number) =>
+  (sizes.side = clamp(base - d, 320, (blocksEl.value?.clientWidth ?? 0) - 320))
+const moveSftp = (d: number) =>
+  (sizes.sftp = clamp(base + d / (sideColEl.value?.clientHeight || 1), 0.15, 0.85))
 
 function toggleMonitoring() {
   if (activeSession.value && store.activeSessionId) {
@@ -253,7 +310,8 @@ onMounted(() => {
 }
 
 .st-terminal-block {
-  flex: 3 1 0;
+  flex: 1 1 0;
+  min-width: 320px;
 }
 
 .st-terminal-body {
@@ -264,7 +322,7 @@ onMounted(() => {
 
 .st-side-col {
   display: flex;
-  flex: 2 1 0;
+  flex: 0 1 420px;
   flex-direction: column;
   gap: 8px;
   min-width: 320px;
