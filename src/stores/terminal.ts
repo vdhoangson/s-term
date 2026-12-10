@@ -1,6 +1,6 @@
 import { ITab, ITerminalSession, LayoutNode, SplitDir } from '@/types/session'
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, toRaw } from 'vue'
 import { leafIds, removeLeaf, replaceLeaf, splitLeaf } from './layout'
 import { disposeTerminal } from './terminalCache'
 
@@ -79,7 +79,8 @@ export const useTerminalStore = defineStore('terminal', () => {
     if (!source) return
 
     try {
-      const id = await window.electronAPI.session.create(source.config)
+      // toRaw: IPC cannot clone the store's reactive proxy
+      const id = await window.electronAPI.session.create(toRaw(source.config))
       const tab = tabOf(sessionId)
       if (!tab) {
         // Source was closed while the new session was starting

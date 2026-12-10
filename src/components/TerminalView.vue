@@ -182,7 +182,9 @@ const handleKeydown = (e: KeyboardEvent) => {
   )
     return
 
-  if (e.key.toLowerCase() === 'r') {
+  // e.code: with an IME (e.g. Vietnamese Telex) active, e.key is 'Process' instead of 'r'
+  if (e.code === 'KeyR' || e.key.toLowerCase() === 'r') {
+    e.preventDefault()
     emit('reconnect')
   } else if (e.key === 'Escape') {
     emit('close')
@@ -251,7 +253,12 @@ function createEntry(container: HTMLElement): ITerminalEntry {
 
   // Listen for session exit
   if (window.electronAPI.session.onExit) {
-    cleanups.push(window.electronAPI.session.onExit(sessionId, () => disconnected.add(sessionId)))
+    // Braces: returning the reactive Set would send it back through contextBridge, which cannot clone it
+    cleanups.push(
+      window.electronAPI.session.onExit(sessionId, () => {
+        disconnected.add(sessionId)
+      })
+    )
   }
 
   // Main holds back output until now so nothing sent before the subscriptions is lost

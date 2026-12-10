@@ -133,7 +133,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, toRaw } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppToolbar from './components/layout/AppToolbar.vue'
 import SessionSidebar from './components/layout/SessionSidebar.vue'
@@ -222,7 +222,8 @@ async function handleReconnect(sessionId: string) {
     window.electronAPI.session.kill(sessionId)
 
     // Create new session with same config
-    const newId = await window.electronAPI.session.create(session.config)
+    // toRaw: IPC cannot clone the store's reactive proxy ("An object could not be cloned")
+    const newId = await window.electronAPI.session.create(toRaw(session.config))
 
     // Update in store
     store.updateSessionId(sessionId, newId)
